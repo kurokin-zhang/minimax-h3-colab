@@ -1,0 +1,30 @@
+certifi==2026.11.20
+    # via requests
+charset-normalizer==3.5.3
+    # via requests
+cmake==3.31.10
+    # via -r requirements.txt
+filelock==4.7.0
+    # via huggingface-hub
+fsspec==2026.9.0
+    # via huggingface-hub
+hf-xet==1.8.2
+    # via huggingface-hub
+huggingface-hub==0.36.0
+    # via -r requirements.txt
+idna==3.22
+    # via requests
+ninja==1.13.0
+    # via -r requirements.txt
+packaging==26.4
+    # via huggingface-hub
+pyyaml==6.0.5
+    # via huggingface-hub
+requests==2.34.2
+    # via huggingface-hub
+tqdm==4.70.2
+    # via huggingface-hub
+typing-extensions==4.16.0
+    # via huggingface-hub
+urllib3==2.8.1
+    # via requests

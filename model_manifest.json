@@ -1,0 +1,26 @@
+[
+  {
+    "role": "dit",
+    "repo_id": "unsloth/MiniMax-H3-GGUF",
+    "revision": "babc040eff0084465460ead58fdb8ec44296f8dd",
+    "filename": "minimax_h3_fl2va_pruned-Q4_K.gguf",
+    "bytes": 11420663904,
+    "sha256": "dd948e08ad0ba3c71bd42f368e283dd82e790f5122a63b276e22a3e0283d0c10"
+  },
+  {
+    "role": "text_encoder",
+    "repo_id": "realrebelai/MiniMax-H3_GGUFs",
+    "revision": "daf03b4ca652cce16dfd4fcf91e79c52ffa5c1e7",
+    "filename": "qwen3vl-32B-MiniMax-H3-Q2_K.gguf",
+    "bytes": 8487968160,
+    "sha256": "5bbc11d0b3ef197c98df2ce8f05de8fbb8eb5917cd91c33d0b59f93759b34914"
+  },
+  {
+    "role": "video_vae",
+    "repo_id": "Comfy-Org/MiniMax-H3",
+    "revision": "7361244d1a5a44bb6d1b3e72b9b2fe3d7bba968e",
+    "filename": "vae/minimax_h3_video_vae_fp16.safetensors",
+    "bytes": 5207808496,
+    "sha256": "7c1f131492e7eddacaac9069a61b81bdd39de5cc96561e677c5eab1cdce5e522"
+  }
+]
