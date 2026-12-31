@@ -9,11 +9,12 @@
   },
   {
     "role": "text_encoder",
-    "repo_id": "realrebelai/MiniMax-H3_GGUFs",
-    "revision": "daf03b4ca652cce16dfd4fcf91e79c52ffa5c1e7",
-    "filename": "qwen3vl-32B-MiniMax-H3-Q2_K.gguf",
-    "bytes": 8487968160,
-    "sha256": "5bbc11d0b3ef197c98df2ce8f05de8fbb8eb5917cd91c33d0b59f93759b34914"
+    "repo_id": "leejet/MiniMax-H3-GGUF",
+    "revision": "eee1dd2f05b755b28bd1b785925cbfeebfcba9d9",
+    "filename": "qwen3vl_32b_minimax_h3-Q4_K_M.gguf",
+    "bytes": 18218065024,
+    "sha256": "11e6efe70a57ce7f4838c47bdbd1a1c4b8ce10e2b7747f1b065990b70f4b05fc",
+    "cache_subdir": "leejet"
   },
   {
     "role": "video_vae",

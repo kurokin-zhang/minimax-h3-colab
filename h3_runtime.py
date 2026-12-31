@@ -114,13 +114,24 @@ def build_h3(workdir, gpu_capability, log_dir):
     help_run = subprocess.run([str(cli),'--help'], capture_output=True, text=True, timeout=30)
     help_text = help_run.stdout + help_run.stderr
     (log_dir/'sd-cli-help.txt').write_text(help_text, encoding='utf-8')
-    for flag in ('--diffusion-model','--backend','--attn-type','--video-frames'):
+    for flag in ('--diffusion-model','--backend','--attn-type','--video-frames','--init-img'):
         if flag not in help_text:
             raise RuntimeError(f'固定运行时未暴露预期参数 {flag}，停止下载')
     (log_dir/'build-info.json').write_text(json.dumps(dict(
         sd_commit=SD_COMMIT, ggml_commit=ggml_commit, arch=arch, tools=tools),
         ensure_ascii=False, indent=2), encoding='utf-8')
     return cli
+
+
+def _item_local_dir(item, cache_root):
+    base = Path(cache_root)
+    if item.get('cache_subdir'):
+        base = base / item['cache_subdir']
+    return base / item['repo_id'].replace('/', '--') / item['revision']
+
+
+def _item_file_path(item, cache_root):
+    return _item_local_dir(item, cache_root) / item['filename']
 
 
 def verify_remote_manifest(manifest):
@@ -143,19 +154,45 @@ def verify_remote_manifest(manifest):
     return total
 
 
+def resolve_cached_models(manifest, cache_root):
+    """Resolve and verify already-cached weights on Drive without network access."""
+    cache_root = Path(cache_root)
+    resolved = {}
+    for item in manifest:
+        path = _item_file_path(item, cache_root)
+        if not path.is_file():
+            raise FileNotFoundError(f'缺少缓存模型：{path}')
+        if path.stat().st_size != item['bytes']:
+            raise RuntimeError(f'缓存模型大小不符：{path.name}')
+        marker = path.with_suffix(path.suffix + '.verified.json')
+        if not marker.is_file():
+            raise FileNotFoundError(f'缺少校验标记：{marker.name}')
+        info = json.loads(marker.read_text(encoding='utf-8'))
+        if info.get('bytes') != item['bytes'] or info.get('sha256') != item['sha256']:
+            raise RuntimeError(f'校验标记不符：{path.name}')
+        resolved[item['role']] = str(path)
+    return resolved
+
+
 def cache_models(manifest, cache_root, quota_confirmed=False):
     if not quota_confirmed:
-        raise RuntimeError('请先在自己的 Drive 确认至少 30 GiB 可用，再启用下载')
+        raise RuntimeError('请先在自己的 Drive 确认至少 40 GiB 可用，再启用下载')
     cache_root = Path(cache_root)
     cache_root.mkdir(parents=True, exist_ok=True)
-    required = sum(x['bytes'] for x in manifest) + 4*GIB
+    missing = sum(
+        x['bytes'] for x in manifest
+        if not (_item_file_path(x, cache_root).is_file()
+                and _item_file_path(x, cache_root).stat().st_size == x['bytes'])
+    )
+    required = missing + 4*GIB
     if shutil.disk_usage(cache_root).free < required:
         raise RuntimeError(f'缓存盘空间不足：保守需要 {required/GIB:.2f} GiB')
     from huggingface_hub import hf_hub_download
     (cache_root/'requested-manifest.json').write_text(json.dumps(manifest,indent=2), encoding='utf-8')
     resolved = {}
     for item in manifest:
-        local_dir = cache_root/item['repo_id'].replace('/','--')/item['revision']
+        local_dir = _item_local_dir(item, cache_root)
+        local_dir.mkdir(parents=True, exist_ok=True)
         path = Path(hf_hub_download(repo_id=item['repo_id'], revision=item['revision'],
                                    filename=item['filename'], local_dir=str(local_dir),
                                    token=os.environ.get('HF_TOKEN')))
@@ -180,42 +217,66 @@ def cache_models(manifest, cache_root, quota_confirmed=False):
     return resolved
 
 
-def h3_command(cli, models, output, prompt, frames=39, width=640, height=384, steps=20, seed=42):
+def h3_command(cli, models, output, prompt, frames=39, width=640, height=384,
+               steps=20, seed=42, init_img=None, end_img=None):
     if frames < 5 or frames % 17 != 5 or frames > 124:
-        raise ValueError('首轮验证仅接受 17k+5 帧网格且不超过 124 帧')
+        raise ValueError('仅接受 17k+5 帧网格且不超过 124 帧')
     if width % 32 or height % 32 or width*height > 640*384:
-        raise ValueError('首轮验证限制 640×384 像素面积，边长必须是32的倍数')
+        raise ValueError('限制 640×384 像素面积以内，边长必须是32的倍数')
     # No audio VAE: the documented CLI path does not decode or save an audio track.
-    return [str(cli), '-M','vid_gen','--diffusion-model',models['dit'],
-            '--llm',models['text_encoder'],'--vae',models['video_vae'],
-            '-p',prompt,'--cfg-scale','1.0','-W',str(width),'-H',str(height),
-            '--video-frames',str(frames),'--fps','24','--steps',str(steps),
-            '--seed',str(seed),'--rng','cpu','--backend','te=cpu',
-            '--attn-type','off','--model-args','minimax_h3_attn_chunk_budget=0.25',
-            '--vae-tiling','--offload-to-cpu','-o',str(output)]
+    cmd = [str(cli), '-M','vid_gen','--diffusion-model',models['dit'],
+           '--llm',models['text_encoder'],'--vae',models['video_vae']]
+    if init_img is not None:
+        cmd.extend(['-i', str(init_img)])
+    if end_img is not None:
+        cmd.extend(['--end-img', str(end_img)])
+    cmd.extend(['-p',prompt,'--cfg-scale','1.0','-W',str(width),'-H',str(height),
+                '--video-frames',str(frames),'--fps','24','--steps',str(steps),
+                '--seed',str(seed),'--rng','cpu','--backend','te=cpu',
+                '--attn-type','off','--model-args','minimax_h3_attn_chunk_budget=0.25',
+                '--vae-tiling','--offload-to-cpu','-o',str(output)])
+    return cmd
 
 
-def generate_silent(cli, models, output_root, prompt, frames=39, steps=20, seed=42):
-    output_root = Path(output_root)/time.strftime('%Y%m%d-%H%M%S')
-    output_root.mkdir(parents=True, exist_ok=False)
-    args = h3_command(cli, models, output_root/'h3-silent.avi', prompt,
-                      frames=frames, steps=steps, seed=seed)
-    (output_root/'request.json').write_text(json.dumps(dict(
-        model='MiniMax-H3 FL2VA', runtime_commit=SD_COMMIT, prompt=prompt,
-        frames=frames, width=640, height=384, steps=steps, seed=seed,
-        audio='not decoded; no audio VAE'), ensure_ascii=False, indent=2), encoding='utf-8')
+def generate_silent(cli, models, output_root, prompt, frames=39, width=640, height=384,
+                    steps=20, seed=42, init_img=None, end_img=None, tag=None):
+    if init_img is not None and not Path(init_img).is_file():
+        raise FileNotFoundError(f'首帧参考图不存在：{init_img}')
+    if end_img is not None and not Path(end_img).is_file():
+        raise FileNotFoundError(f'尾帧参考图不存在：{end_img}')
+    folder = time.strftime('%Y%m%d-%H%M%S') + (f'-{tag}' if tag else '')
+    output_dir = Path(output_root) / folder
+    output_dir.mkdir(parents=True, exist_ok=False)
+    args = h3_command(cli, models, output_dir/'h3-silent.avi', prompt,
+                      frames=frames, width=width, height=height,
+                      steps=steps, seed=seed, init_img=init_img, end_img=end_img)
+    req = dict(
+        model='MiniMax-H3 FL2VA (I2VA)' if init_img else 'MiniMax-H3 FL2VA',
+        runtime_commit=SD_COMMIT, prompt=prompt,
+        frames=frames, fps=24, width=width, height=height, steps=steps, seed=seed,
+        audio='not decoded; no audio VAE', cmd=args)
+    if init_img is not None:
+        req['init_img'] = str(init_img)
+    if end_img is not None:
+        req['end_img'] = str(end_img)
+    (output_dir/'request.json').write_text(json.dumps(req, ensure_ascii=False, indent=2), encoding='utf-8')
     print('开始真实 GPU 推理；最长45分钟。日志写入自己的输出目录。', flush=True)
-    command(args, timeout=2700, log_path=output_root/'inference.log')
-    videos = sorted(output_root.glob('*.avi'), key=lambda p:p.stat().st_mtime)
+    command(args, timeout=2700, log_path=output_dir/'inference.log')
+    videos = sorted(output_dir.glob('*.avi'), key=lambda p:p.stat().st_mtime)
     if not videos:
         raise RuntimeError('运行时没有生成 AVI；检查 inference.log，不能标记成功')
-    mp4 = output_root/'h3-silent.mp4'
+    mp4 = output_dir/'h3-silent.mp4'
     command(['ffmpeg','-hide_banner','-loglevel','error','-i',videos[-1],
              '-map','0:v:0','-an','-c:v','libx264','-pix_fmt','yuv420p',mp4], timeout=300)
     probe = subprocess.check_output(['ffprobe','-v','error','-show_streams','-of','json',mp4],text=True)
     info = json.loads(probe)
-    if not any(s['codec_type']=='video' for s in info['streams']) or any(s['codec_type']=='audio' for s in info['streams']):
+    vstreams = [s for s in info['streams'] if s['codec_type']=='video']
+    if not vstreams or any(s['codec_type']=='audio' for s in info['streams']):
         raise RuntimeError('成片流验证失败，未判定为成功的无声视频')
-    (output_root/'ffprobe.json').write_text(probe, encoding='utf-8')
-    (output_root/'SUCCESS.json').write_text(json.dumps(dict(video=str(mp4), silent=True)), encoding='utf-8')
+    (output_dir/'ffprobe.json').write_text(probe, encoding='utf-8')
+    (output_dir/'SUCCESS.json').write_text(json.dumps(dict(
+        video=str(mp4), avi=str(videos[-1]), silent=True,
+        width=vstreams[0].get('width'), height=vstreams[0].get('height'),
+        nb_frames=vstreams[0].get('nb_frames'), duration=vstreams[0].get('duration'),
+        size_bytes=mp4.stat().st_size), ensure_ascii=False, indent=2), encoding='utf-8')
     return mp4

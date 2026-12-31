@@ -1,21 +1,35 @@
 # 验证记录
 
-核查日期：2026-12-28（Asia/Shanghai）。
+最后核查日期：2026-12-31（Asia/Shanghai）。
 
-## 已执行
+## 已完成云端端到端实测
 
-- 使用Hugging Face API读取三个固定revision的文件元数据，记录精确大小与LFS SHA256；没有下载模型权重。
-- 在本机Python 3.12.2检查所有Python源码及notebook代码单元语法；notebook不含执行输出或令牌。
-- 执行6个离线验证：CPU RAM不足打印实值、缺GPU早停、不传音频VAE且普通attention、非法帧网格早停、未确认Drive配额不下载、远程元数据不符不下载。
-- 用uv为Linux x86_64/Python3.12解析并固定完整依赖版本。依赖解析不是Colab安装成功证据。
-- 已从固定stable-diffusion.cpp文档核对H3 `vid_gen`、CPU文本编码器、普通attention和省略音频VAE路径；不使用llama.cpp命令。
-- 本地硬件报告为Windows、RTX2070 8GiB、sm75，不是Colab资源。未在本地运行H3。
-- 协调者在用户可见原生Chrome确认Colab已登录并显示PRO；这不是CLI认证、余额或GPU分配证明。
+### 1. Colab L4（sm89）无声文生视频（T2VA，1.63 秒）
 
-## 尚未执行或确认
+- **时间与输出目录**：`MyDrive/minimax-h3-colab/outputs/20261231-133704/`
+- **环境**：NVIDIA L4（22.49 GiB VRAM，CUDA 13.0，Driver 580.82.07）、12 vCPU、53 GiB RAM
+- **组件组合**：`minimax_h3_fl2va_pruned-Q4_K.gguf` + `qwen3vl_32b_minimax_h3-Q4_K_M.gguf`（`leejet`）+ `minimax_h3_video_vae_fp16.safetensors`
+- **推理参数**：640×384，39 帧，24 fps，20 步，seed 42，无 `--audio-vae`
+- **耗时与结果**：DGL 采样 `431.04 s`（8/8 步速约 `1.39 it/s`），VAE 解码 `12.28 s`；生成 `h3-silent.avi`（1,624,028 bytes）与无音轨 `h3-silent.mp4`（`160,429` bytes，SHA256 `A2B361589D4863BAB209E6450D894DF9C45C92C619AFD3A779DF4690A8D46130`）；`ffprobe` 与本地 `ffmpeg -v error -f null -` 零错误通过，关键帧目视确认自然无花屏。
 
-- 尚未核实本账户剩余计算单元与实际分配GPU/CPU RAM/磁盘。
-- 尚未在Colab编译固定运行时、下载模型或运行H3生成。
-- 没有成片，没有云端 `SUCCESS.json`；最终真实生成目标尚未达成。
+### 2. Colab A100（sm80）无声首帧图生视频（I2VA `-i`，5.17 秒）
 
-只有本次Colab诊断输出、构建日志、生成日志及无音轨视频，才可用来更新上述状态。不能把本文件的离线检查当作T4已经跑通。
+- **时间与输出目录**：`MyDrive/minimax-h3-colab/outputs/20261231-151756-i2v-5s/`
+- **环境**：NVIDIA A100-SXM4-40GB（40.0 GiB VRAM，Driver 580.82.07）、12 vCPU、83.5 GiB RAM
+- **组件组合**：同上三组件
+- **推理参数**：`sd-cli -M vid_gen ... -i /content/ref_640x384.png`（参考图现归档于 `assets/ref_640x384.png`，19,695 bytes），640×384，124 帧，24 fps，20 步，seed 42，无 `--audio-vae`
+- **耗时与结果**：`encode_prompt` `223.57 s`，DGL 执行 `514.58 s`（8/8 步速约 `5.15 it/s`），VAE 解码 `11.74 s`；生成 `h3-silent.avi`（2,468,810 bytes）与无音轨 `h3-silent.mp4`（`206,397` bytes，`duration=5.166667`，`nb_frames=124`），写入 `ffprobe.json` 与 `SUCCESS.json`。
+
+### 3. 失败排查记录（已解决）
+
+- 早期 `realrebelai/MiniMax-H3_GGUFs` `qwen3vl-32B-MiniMax-H3-Q2_K.gguf` 在 L4 上加载失败（`outputs/20261231-132933/`），报 `Conditioner model tensor 'text_encoders.llm.visual...' has wrong shape in model metadata`，已替换为 `leejet` 的 `Q4_K_M` 并从活跃清单中移除 `Q2_K`。
+
+## 离线与仓库校验
+
+- `validate.py`：检查全部 `.py` 语法、`minimax_h3_colab.ipynb` 与 `h3_resume.ipynb` 代码单元语法与空输出、`model_manifest.json` 精确字节合计（`34,846,537,424` bytes = `32.45 GiB`）、`assets/ref_640x384.png` 存在性，以及 RAM/GPU/配额/帧网格/元数据早停和 `-i` I2V 命令构造单元测试。
+- 本地硬件为 Windows / RTX 2070 8 GiB，未在本地执行模型推理。
+
+## 尚未验证范围
+
+- **Colab T4（16 GiB VRAM，sm75）** 尚未运行端到端真实生成（受 32B 文本编码器内存占用及 L4/A100 验证优先级影响，当前推荐在 Colab 中选择 L4 或 A100 + 高 RAM）。
+- **音频生成（`--audio-vae`）** 不在当前无声路径验证范围内。
