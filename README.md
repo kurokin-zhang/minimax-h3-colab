@@ -1,5 +1,15 @@
 # MiniMax H3：Colab 无声视频推理与 Drive 持久化
 
+## 2026-12-31 恢复入口
+
+[打开分阶段 Colab 笔记本](https://colab.research.google.com/github/kurokin-zhang/minimax-h3-colab/blob/main/h3_resume.ipynb)
+
+已有新版缓存时，选择 L4 或 A100 和高 RAM，直接运行顶部 GPU 单元。首次运行先执行 CPU 缓存和同步，确认 Drive 至少 40 GiB 可用。三个活动组件约 32.45 GiB。新版编码器保存在 `MyDrive/minimax-h3-colab/model-cache/leejet/`。
+
+原版 Q2_K 编码器在 L4 上出现视觉层张量形状错误。恢复笔记本改用运行时文档示例中的 leejet Q4_K_M，保留原 DiT 与 VAE。下方原版笔记本仅保留供复查。
+
+## 原版记录
+
 [直接在 Colab 打开](https://colab.research.google.com/github/kurokin-zhang/minimax-h3-colab/blob/main/minimax_h3_colab.ipynb)
 
 仅部署 **MiniMax-H3 FL2VA 视频生成**，不是 H3-Image、M3 或训练。GitHub 保存 notebook、代码与固定配置，自己的 Drive 保存权重缓存、参数和结果，下一次可复用。只使用现有计算单元，不购买、充值或升级。
