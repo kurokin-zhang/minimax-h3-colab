@@ -86,8 +86,28 @@ def build_h3(workdir, gpu_capability, log_dir):
              '-DBUILD_SHARED_LIBS=OFF','-DSD_BUILD_SHARED_LIBS=OFF',
              '-DSD_BUILD_SHARED_GGML_LIB=OFF'], timeout=600,
             log_path=log_dir/'configure.log')
-    command(['cmake','--build',build,'--target','sd-cli','--parallel','2'],
-            timeout=2400, log_path=log_dir/'build.log')
+    # Reserve CPU and memory for the notebook while compiling CUDA templates.
+    available = int(Path('/proc/meminfo').read_text().split('MemAvailable:')[1].split()[0])
+    jobs = max(1, min(10, os.cpu_count() or 2, available // (5 * 1024**2)))
+    with (log_dir/'build.log').open('w') as log:
+        args = ['cmake', '--build', build, '--target', 'sd-cli', '--parallel', str(jobs)]
+        print('Compiling sd-cli, workers:', jobs, flush=True)
+        with subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, start_new_session=True) as proc:
+            deadline = time.monotonic() + 2400
+            while proc.poll() is None:
+                try:
+                    proc.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() > deadline:
+                        import signal
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        raise
+                    lines = (log_dir/'build.log').read_text(errors='replace').splitlines()
+                    if lines:
+                        print(lines[-1][:160], flush=True)
+            if proc.returncode:
+                print((log_dir/'build.log').read_text(errors='replace')[-3000:])
+                raise subprocess.CalledProcessError(proc.returncode, args)
     cli = build/'bin/sd-cli'
     if not cli.exists():
         raise RuntimeError(f'编译结束但未找到 {cli}')
