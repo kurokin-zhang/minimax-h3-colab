@@ -1,8 +1,8 @@
 # 验证记录
 
-最后核查日期：2026-12-31（Asia/Shanghai）。
+最后核查日期：2027-01-02（Asia/Shanghai）。
 
-## 已完成云端端到端实测
+## 已完成云端端到端实测（2026-12-31）
 
 ### 1. Colab L4（sm89）无声文生视频（T2VA，1.63 秒）
 
@@ -24,12 +24,22 @@
 
 - 早期 `realrebelai/MiniMax-H3_GGUFs` `qwen3vl-32B-MiniMax-H3-Q2_K.gguf` 在 L4 上加载失败（`outputs/20261231-132933/`），报 `Conditioner model tensor 'text_encoders.llm.visual...' has wrong shape in model metadata`，已替换为 `leejet` 的 `Q4_K_M` 并从活跃清单中移除 `Q2_K`。
 
-## 离线与仓库校验
+## 本地自动化验证（2027-01-02，未消耗 Colab 计算单元）
 
-- `validate.py`：检查全部 `.py` 语法、`minimax_h3_colab.ipynb` 与 `h3_resume.ipynb` 代码单元语法与空输出、`model_manifest.json` 精确字节合计（`34,846,537,424` bytes = `32.45 GiB`）、`assets/ref_640x384.png` 存在性，以及 RAM/GPU/配额/帧网格/元数据早停和 `-i` I2V 命令构造单元测试。
-- 本地硬件为 Windows / RTX 2070 8 GiB，未在本地执行模型推理。
+本次新增 `h3_utils.py`、`h3_studio.py`、`h3_studio.ipynb`、`h3_job.py`，并向后兼容地扩展了 `h3_runtime.py`（流式进度解析 `parse_progress_line`、`stream_command`、`generate_silent_stream`、`generate_silent(..., progress_callback=...)` 及 `sd-cli` 历史架构复用 `find_cached_cli` / `find_or_build_h3`）与 `validate.py`。全部在本地 Windows 环境完成离线自动化测试，未连接 Colab GPU 或操作浏览器：
+
+- **语法与 Notebook 完整性**：全部 `*.py` 文件及 `minimax_h3_colab.ipynb`、`h3_resume.ipynb`、`h3_studio.ipynb` 共 3 本 Notebook（13 个代码单元）通过 `ast.parse` 语法检查、空输出（`outputs == []`, `execution_count is None`）校验及旧 `Q2_K`/旧 revision 拦截检查；`model_manifest.json` 精确合计 `34,846,537,424` bytes（32.45 GiB）与 `cache_subdir: "leejet"` 路径映射保持不变。
+- **双后端图片预处理校验（`prepare_init_image`）**：
+  - Python 3.13（本地无 Pillow，自动回退 `ffmpeg` 后端）：`py validate.py` **16/16 通过**；
+  - Python 3.12（本地有 Pillow，走主后端）：`py -3.12 validate.py` **16/16 通过**；
+  - 覆盖仓库 `assets/ref_640x384.png`、动态生成的竖图透明底 RGBA PNG（`160×320`，分别测白底与黑底填充）与超宽非 5:3 PNG（`480×120`），核实输出均为严格 `640×384` RGB PNG（`color_type=2`）。
+- **提示词预设与进度解析校验**：验证 8 组 `PROMPT_PRESETS`（含无声约束）、17k+5 帧网格校验、`parse_progress_line`（权重加载 `272/438`、文本/视觉编码、采样 `9/20 · 5.92s/it · ETA 06:25`、VAE 解码 `8/8 · 1.39it/s` 与完成耗时）、`stream_command` 对 `\r` 回车进度条的实时切分，以及 `generate_silent_stream` / `progress_callback` 与 `find_cached_cli` 架构匹配。
+- **Gradio 工作台构建校验（本地 Mock）**：使用完整模拟 Gradio 组件验证 `h3_studio.build_studio(...)` 无报错构建、顶部 GPU/权重/防扣费提醒横幅渲染、参考图即时预处理回调、预设切换回调及流式生成事件处理。
+- **`h3_job.py` 标准化脚本生成校验**：验证 `--list-presets` CLI、`i2v`（自动预处理竖图并 base64 内嵌，解码复核为严格 `640×384` RGB PNG）与 `t2v` 生成的 Colab 执行脚本均通过 `ast.parse` 语法检查，并包含缓存校验、推理、`SUCCESS.json`、`files.download` 与 `drive.flush_and_unmount(timeout_ms=240000)`。
+- 原有 8 项安全守卫单测（RAM/GPU 早停、无 `--audio-vae`、`-i` I2V、帧网格、配额、远程元数据早停、`cache_subdir: "leejet"` 缓存解析）全部继续通过。
 
 ## 尚未验证范围
 
-- **Colab T4（16 GiB VRAM，sm75）** 尚未运行端到端真实生成（受 32B 文本编码器内存占用及 L4/A100 验证优先级影响，当前推荐在 Colab 中选择 L4 或 A100 + 高 RAM）。
-- **音频生成（`--audio-vae`）** 不在当前无声路径验证范围内。
+- **Colab 实机 Gradio 工作台启动（`h3_studio.ipynb`）**：本次严禁连接 Colab GPU，因此 `h3_studio.ipynb` 在 Colab 真实 GPU 会话中安装/启动 Gradio 内嵌与 `share=True` 界面的端到端实机表现尚未实测，**待下次实际生片时顺带完成云端实机验证**。
+- **Colab T4（16 GiB VRAM，sm75）**：尚未运行端到端真实生成（当前推荐在 Colab 中选择 L4 或 A100 + 高 RAM）。
+- **音频生成（`--audio-vae`）**：不在当前无声路径验证范围内。

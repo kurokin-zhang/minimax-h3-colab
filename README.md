@@ -1,13 +1,50 @@
-# MiniMax H3：Colab 无声视频推理与 Drive 持久化
+# MiniMax H3：Colab 无声视频工作台与 Drive 持久化
 
-仅部署 **MiniMax-H3 FL2VA 视频生成**（支持无声文生视频 T2VA 与 `-i` 首帧图生视频 I2VA），不是 H3-Image、M3 或训练。GitHub 保存 notebook、代码、固定依赖与测试参考图；个人 Google Drive（`MyDrive/minimax-h3-colab/`）保存权重缓存、输出视频与日志，可跨会话直接复用。只使用现有计算单元，不购买、充值或升级。
+[![Open In Colab - 中文可视化工作台](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/kurokin-zhang/minimax-h3-colab/blob/main/h3_studio.ipynb) **推荐入口：一键打开中文可视化工作台（`h3_studio.ipynb`）**
+
+仅部署 **MiniMax-H3 FL2VA 视频生成**（支持无声文生视频 T2VA 与 `-i` 首帧图生视频 I2VA），不是 H3-Image、M3 或训练。GitHub 保存工作台代码、Notebook、标准化作业生成器、固定依赖与测试参考图；个人 Google Drive（`MyDrive/minimax-h3-colab/`）持久化保存 32.45 GiB 权重缓存、编译产物、输出视频与日志，跨会话无缝复用。只使用现有计算单元，不购买、充值或升级。
 
 ## 快速入口
 
-- **日常复用入口（推荐，已缓存直接跑 GPU）**：[在 Colab 打开 h3_resume.ipynb](https://colab.research.google.com/github/kurokin-zhang/minimax-h3-colab/blob/main/h3_resume.ipynb)
-- **完整单本入口（首次全流程/自包含版）**：[在 Colab 打开 minimax_h3_colab.ipynb](https://colab.research.google.com/github/kurokin-zhang/minimax-h3-colab/blob/main/minimax_h3_colab.ipynb)
+- **中文可视化工作台（主推，Gradio 交互出片）**：[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/kurokin-zhang/minimax-h3-colab/blob/main/h3_studio.ipynb) [`h3_studio.ipynb`](https://colab.research.google.com/github/kurokin-zhang/minimax-h3-colab/blob/main/h3_studio.ipynb)
+- **极简分阶段复用版（首次 CPU 缓存 / 脚本直跑 GPU）**：[在 Colab 打开 h3_resume.ipynb](https://colab.research.google.com/github/kurokin-zhang/minimax-h3-colab/blob/main/h3_resume.ipynb)
+- **完整单本自包含版（保留外部直达链接兼容）**：[在 Colab 打开 minimax_h3_colab.ipynb](https://colab.research.google.com/github/kurokin-zhang/minimax-h3-colab/blob/main/minimax_h3_colab.ipynb)
 
-**已验证状态（2026-12-31）：** 已在 Google Colab **L4** 完成 39 帧（1.63 秒）无声文生视频、在 **A100** 完成 124 帧（5.17 秒）`-i` 无声图生视频真实端到端生成与 `ffprobe` 解码核验。T4（16 GiB VRAM）尚未在云端实测。详见 [VALIDATION.md](VALIDATION.md)。
+**已验证状态：**
+- 云端实机（2026-12-31）：已在 Google Colab **L4** 完成 39 帧（1.63 秒）无声文生视频、在 **A100** 完成 124 帧（5.17 秒）`-i` 无声图生视频真实端到端生成与 `ffprobe` 核验。
+- 本机自动化（2027-01-02）：`h3_utils.py`、`h3_studio.py`、`h3_studio.ipynb`、`h3_job.py` 与 `h3_runtime.py` 流式进度解析已通过本地 16 项自动化校验；Colab 实机 Gradio 启动待下次真实生片时顺带验证。T4（16 GiB VRAM）尚未在云端实测。详见 [VALIDATION.md](VALIDATION.md)。
+
+## 两种日常出片方式
+
+### 方式一：网页工作台用法（Colab 中文 Gradio 工作台）
+
+适合在浏览器里上传任意图片、微调提示词、实时看进度并预览下载：
+
+1. 点击顶部 **Open in Colab** 打开 `h3_studio.ipynb`；若个人 Drive 已有 32.45 GiB 缓存，在「代码执行程序 → 更改运行时类型」选择 **L4**（推荐 39–73 帧）或 **A100**（支持 124 帧 / 5.17 秒）并开启 **高 RAM**。
+2. 运行第 1 个代码单元（1 步完成挂载 Drive、拉取最新 `main`、核验 32.45 GiB 权重、优先复用历史架构匹配的 `sd-cli` 或按需编译、安装 `gradio` 并启动工作台）。
+3. 在工作台中：
+   - 切换 **`i2v`（图生视频）** 或 **`t2v`（文生视频）**；
+   - 上传任意比例或透明底 PNG 参考图，实时预览 **严格 `640×384` 白底/黑底居中** 效果（不拉扁变形）；
+   - 选择内置 8 组镜头/动作预设模板一键填入英文提示词（自动保留无声约束），并选择合法 `17k+5` 帧数档位（`39 / 56 / 73 / 90 / 107 / 124` 帧）；
+   - 右侧实时查看权重加载（如 `272/438`）、文本/视觉编码、采样步数（`x/20 · s/it · ETA`）与 VAE 解码日志，完成后在线播放并一键下载无声 MP4。
+4. **用完防扣费必做**：先点击右侧 **「同步并卸载网盘（准备释放 GPU）」**，再点击 Colab 右上角连接状态下拉箭头 → **「断开连接并删除运行时」** → 确认「是」，在右侧资源面板核实 **「您有 0 个有效会话」**（切勿仅通过“管理会话”弹窗终止）。
+
+### 方式二：`h3_job.py` 标准化调度用法（适合 Bot / CLI 一键出片）
+
+适合在本地聊天中直接给出图片或一句话需求，由 Bot 或命令行零差错生成自包含 Colab 单单元执行脚本：
+
+```powershell
+# 查看全部内置镜头与动作模板
+py h3_job.py --list-presets
+
+# 图生视频（i2v）：自动把任意图片等比居中填充为 640×384 白底 RGB PNG 并内嵌脚本
+py h3_job.py --mode i2v --image assets/ref_640x384.png --preset 角色弹跳互动 --prompt "Cute round ink mascot waving gently" --frames 124 --out-script job_i2v.py
+
+# 文生视频（t2v）：39 帧（约 1.63s，适合 L4/A100 快速出片）
+py h3_job.py --mode t2v --preset 日出湖面涟漪 --frames 39 --out-script job_t2v.py
+```
+
+生成的脚本已内置：挂载 Drive → 同步 `main` → 核验 32.45 GiB 缓存（含 `cache_subdir: "leejet"`）→ 复用/按需编译匹配架构的 `sd-cli` → base64 还原并校验 640×384 首帧图 → 调用 `h3_runtime.generate_silent` 流式打印进度 → 写出 `SUCCESS.json` → 同步卸载网盘并触发 `files.download()` 下载成片。
 
 ## 仓库与网盘目录约定
 
@@ -15,15 +52,19 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `h3_resume.ipynb` | 分阶段复用笔记本（`1. CPU 缓存`、`2. 同步`、`3. GPU 推理`，支持 T2V 与 `-i` I2V） |
+| `h3_studio.ipynb` | 1 步启动的 Colab 中文可视化工作台 Notebook（主推入口） |
+| `h3_studio.py` | Gradio 4/5 兼容中文可视化界面（状态与防扣费栏、即时 640×384 预览、流式进度、MP4 播放与下载、卸载 Drive） |
+| `h3_utils.py` | 通用辅助模块：`prepare_init_image`（Pillow 主后端 + `ffmpeg` 回退）、8 组 `PROMPT_PRESETS`、17k+5 帧网格校验 |
+| `h3_job.py` | 本机 CLI 标准化作业生成器（本地预处理参考图并输出自包含 Colab 执行脚本） |
+| `h3_resume.ipynb` | 分阶段复用笔记本（`1. CPU 缓存`、`2. 同步`、`3. GPU 推理`，首次补全 32.45 GiB 权重入口） |
 | `minimax_h3_colab.ipynb` | 完整自包含笔记本（由 `build_notebook.py` 生成，保留外部直达链接兼容） |
-| `h3_runtime.py` | 固定 commit 源码拉取、`sd-cli` 编译、HF 元数据校验、断点缓存与 T2V/I2V 推理封装 |
+| `h3_runtime.py` | 固定 commit 源码拉取、`sd-cli` 编译与架构复用、HF 元数据校验、断点缓存、流式进度解析与 T2V/I2V 推理封装 |
 | `resource_utils.py` | GPU / RAM / 磁盘检测与早停门槛 |
 | `model_manifest.json` | 当前有效 3 组件精确字节数、revision、SHA256 与 `cache_subdir` |
 | `assets/ref_640x384.png` | 5 秒图生视频验证使用的默认 640×384 首帧参考图（19,695 bytes） |
 | `requirements.txt` / `requirements.lock` | Colab 临时 Python 工具依赖锁定清单 |
-| `validate.py` / `build_notebook.py` | 离线校验与笔记本生成脚本 |
-| `VALIDATION.md` | 2026-12-31 实测证据与硬件边界记录 |
+| `validate.py` / `build_notebook.py` | 本地自动化校验与笔记本生成脚本 |
+| `VALIDATION.md` | 云端实测证据、本地自动化验证记录与硬件边界说明 |
 
 ### Google Drive 目录结构（`MyDrive/minimax-h3-colab/`）
 
@@ -33,15 +74,14 @@
   - `Comfy-Org--MiniMax-H3/7361244d1a5a44bb6d1b3e72b9b2fe3d7bba968e/vae/minimax_h3_video_vae_fp16.safetensors`
   - `complete-manifest.json` / `compatible-candidate.json`
 - `outputs/`：每次推理的成片与元信息（`h3-silent.avi`、`h3-silent.mp4`、`request.json`、`ffprobe.json`、`inference.log`、`SUCCESS.json`）。
-- `logs/`：每次运行的 `hardware.json`、`configure.log`、`build.log`、`build-info.json` 与编译产物 `sd-cli`。
+- `logs/`：每次运行的 `hardware.json`、`configure.log`、`build.log`、`build-info.json` 与编译产物 `sd-cli`（同架构跨会话可自动复用）。
 - `code/<sha>/`：对应 GitHub commit 的代码快照备份。
 
-## 下次在 Colab 复用的运行顺序
+## 首次使用缓存顺序（全新账号或缓存缺失时）
 
-1. 点击上方 `h3_resume.ipynb` 链接；**确认已挂载并存在 Drive 三组件缓存时**，在菜单「代码执行程序 → 更改运行时类型」选择 **L4** 或 **A100** 并开启 **高 RAM**，直接运行顶部 **3. GPU 推理** 单元（无需再运行 CPU 缓存）。
-2. 若为全新账号或缓存缺失，先保持 **CPU（关闭高 RAM，0 计算单元）**，依次运行 **1. CPU 缓存**（需确认 Drive 至少 40 GiB 可用）与 **2. 同步后切换运行时**，见 `H3_DRIVE_SYNCED` 后再切换 GPU。
-3. 在 GPU 单元顶部按需切换 `MODE = 'i2v'`（默认 124 帧 / 5.17 秒，使用 `-i` 与 `assets/ref_640x384.png` 或自定义 `CUSTOM_INIT_IMG`）或 `MODE = 't2v'`（39 帧 / 1.63 秒）。
-4. 推理完成或中止后，确认已执行 `drive.flush_and_unmount(timeout_ms=240000)`，再点击 Colab 右上角连接状态下拉箭头 → **「断开连接并删除运行时」** → 确认「是」，在右侧资源面板核实 **「您有 0 个有效会话」**（避免通过“管理会话”弹窗触发已知前端异常导致未释放）。
+1. 打开 [`h3_resume.ipynb`](https://colab.research.google.com/github/kurokin-zhang/minimax-h3-colab/blob/main/h3_resume.ipynb)，保持 **CPU（关闭高 RAM，0 计算单元）**。
+2. 确认 Drive 至少有 40 GiB 可用空间，依次运行 **1. CPU 缓存** 与 **2. 同步后切换运行时**，见 `H3_DRIVE_SYNCED` 后再切 L4 / A100（开启高 RAM）。
+3. 之后即可长期直接打开 `h3_studio.ipynb` 或使用 `h3_job.py` 复用缓存出片，无需再跑 CPU 缓存。
 
 ## 组件清单与技术边界
 
