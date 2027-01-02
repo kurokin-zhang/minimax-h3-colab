@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MiniMax H3 视频工作台</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">H3</div>
+        <div class="brand-text">
+          <h1>MiniMax H3 视频工作台</h1>
+          <p class="brand-sub">本机可视化调动 · Gemini 自动驱动 Colab 无声出片</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="orcaStatusBtn" class="status-pill status-checking" type="button" title="点击刷新本机连接状态">
+          <span class="status-dot"></span>
+          <span id="orcaStatusText">正在检测本机连接…</span>
+        </button>
+        <button id="openRunsBtn" class="btn btn-ghost" type="button">打开成片文件夹</button>
+        <a id="openColabLink" class="btn btn-ghost" href="https://colab.research.google.com/github/kurokin-zhang/minimax-h3-colab/blob/main/h3_studio.ipynb" target="_blank" rel="noopener">
+          打开 Colab 工作台 ↗
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- 左侧：新建生成任务 -->
+    <section class="panel panel-composer" aria-label="新建生成任务">
+      <div class="panel-header">
+        <div>
+          <h2>新建生成任务</h2>
+          <p class="panel-desc">选好画面与动作，点击启动即可由 Gemini 在 Colab 自动出片并回收成片。</p>
+        </div>
+        <div class="segmented" role="tablist" aria-label="生成模式">
+          <button id="modeI2vBtn" class="seg-btn active" type="button" data-mode="i2v" role="tab" aria-selected="true">
+            图生视频（I2V）
+          </button>
+          <button id="modeT2vBtn" class="seg-btn" type="button" data-mode="t2v" role="tab" aria-selected="false">
+            文生视频（T2V）
+          </button>
+        </div>
+      </div>
+
+      <!-- 1. 参考图区（I2V 显示） -->
+      <div id="imageSection" class="block">
+        <div class="block-head">
+          <span class="block-title">1. 首帧参考图</span>
+          <div class="inline-tools">
+            <div class="mini-segmented" aria-label="填充底色">
+              <button id="bgWhiteBtn" class="mini-seg active" type="button" data-bg="white">白底</button>
+              <button id="bgBlackBtn" class="mini-seg" type="button" data-bg="black">黑底</button>
+            </div>
+            <button id="useExampleBtn" class="btn btn-soft btn-xs" type="button">使用内置示例图</button>
+          </div>
+        </div>
+
+        <div id="dropZone" class="dropzone" tabindex="0" role="button" aria-label="拖拽图片到此处或点击选择图片">
+          <input id="imageFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif" hidden />
+
+          <div id="dropEmpty" class="drop-empty">
+            <div class="drop-icon" aria-hidden="true">＋</div>
+            <div class="drop-main">拖拽图片到这里，或 <span class="link-like">点击选择本地图片</span></div>
+            <div class="drop-hint">支持任意比例与透明底 PNG，自动等比居中适配为标准 640×384 首帧</div>
+          </div>
+
+          <div id="previewWrap" class="preview-wrap hidden">
+            <div class="preview-stage">
+              <img id="previewImg" alt="640×384 首帧预览图" />
+            </div>
+            <div class="preview-bar">
+              <span id="previewMeta" class="preview-meta">640×384 · 白底居中</span>
+              <div class="preview-bar-actions">
+                <button id="changeImageBtn" class="btn btn-soft btn-xs" type="button">更换图片</button>
+                <button id="clearImageBtn" class="btn btn-ghost btn-xs" type="button">清除</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="previewLoading" class="preview-loading hidden">正在等比裁配为 640×384…</div>
+        </div>
+      </div>
+
+      <!-- 2. 镜头与动作模板 + 提示词 -->
+      <div class="block">
+        <div class="block-head">
+          <span class="block-title" id="promptBlockTitle">2. 镜头与动作模板</span>
+          <span class="muted-note">点选模板自动填入，可自由修改</span>
+        </div>
+
+        <div id="presetChips" class="preset-grid" aria-label="镜头与动作模板列表"></div>
+        <p id="presetDesc" class="preset-desc hidden"></p>
+
+        <label class="field-label" for="promptInput">画面与动作描述（英文效果最佳，系统自动附加无声要求）</label>
+        <textarea
+          id="promptInput"
+          class="prompt-input"
+          rows="4"
+          placeholder="例如：先点选上方模板，或在模板基础上补充主体外观与动作细节…"
+        ></textarea>
+      </div>
+
+      <!-- 3. 生成参数 -->
+      <div class="block">
+        <div class="block-head">
+          <span class="block-title" id="paramsBlockTitle">3. 时长、显卡与执行模型</span>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label">视频时长（标准帧数档位）</label>
+          <div id="frameGrid" class="frame-grid" role="radiogroup" aria-label="视频时长"></div>
+        </div>
+
+        <div class="two-col-fields">
+          <div class="field-group">
+            <label class="field-label">Colab 显卡偏好</label>
+            <div id="gpuGrid" class="option-stack" role="radiogroup" aria-label="显卡偏好"></div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label">Gemini 执行模型</label>
+            <div id="modelGrid" class="option-stack" role="radiogroup" aria-label="Gemini 执行模型"></div>
+          </div>
+        </div>
+
+        <details class="advanced-box">
+          <summary>更多参数（采样步数 / 随机种子）</summary>
+          <div class="advanced-grid">
+            <div class="field-group">
+              <label class="field-label" for="stepsInput">采样步数（默认 20）</label>
+              <input id="stepsInput" class="text-input" type="number" min="1" max="100" value="20" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="seedInput">随机种子（默认 42）</label>
+              <div class="seed-row">
+                <input id="seedInput" class="text-input" type="number" value="42" />
+                <button id="randomSeedBtn" class="btn btn-soft btn-sm" type="button">随机</button>
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- 4. 操作区 -->
+      <div class="action-bar">
+        <button id="launchGeminiBtn" class="btn btn-primary btn-lg" type="button">
+          一键启动生成（Gemini 自动执行）
+        </button>
+        <button id="scriptOnlyBtn" class="btn btn-outline btn-lg" type="button">
+          只生成 Colab 脚本（手动粘贴用）
+        </button>
+      </div>
+
+      <!-- 结果回执 / 脚本兜底区 -->
+      <div id="launchFeedback" class="feedback hidden" aria-live="polite">
+        <div class="feedback-head">
+          <strong id="feedbackTitle">任务已提交</strong>
+          <button id="closeFeedbackBtn" class="icon-close" type="button" aria-label="关闭提示">×</button>
+        </div>
+        <p id="feedbackBody" class="feedback-body"></p>
+        <div id="feedbackMeta" class="feedback-meta"></div>
+        <div class="feedback-actions">
+          <button id="copyLatestScriptBtn" class="btn btn-soft btn-sm" type="button">一键复制 Colab 脚本</button>
+          <button id="openLatestJobDirBtn" class="btn btn-ghost btn-sm" type="button">打开任务文件夹</button>
+          <a id="feedbackColabLink" class="btn btn-ghost btn-sm" href="https://colab.research.google.com/github/kurokin-zhang/minimax-h3-colab/blob/main/h3_studio.ipynb" target="_blank" rel="noopener">
+            打开 Colab 粘贴运行 ↗
+          </a>
+        </div>
+        <details id="scriptPreviewDetails" class="script-details">
+          <summary>查看本次生成的 Colab 执行脚本</summary>
+          <pre id="scriptPreviewCode" class="script-code"></pre>
+        </details>
+      </div>
+    </section>
+
+    <!-- 右侧：本地成片库 & 任务记录 -->
+    <aside class="right-column" aria-label="本地成片库与任务记录">
+      <!-- 本机成片视频库 -->
+      <section class="panel panel-videos">
+        <div class="panel-header compact">
+          <div>
+            <h2>本地成片视频库</h2>
+            <p class="panel-desc">自动汇总工作台与桌面上的 H3 成片，支持拖动进度条回看。</p>
+          </div>
+          <button id="refreshVideosBtn" class="btn btn-soft btn-xs" type="button">刷新</button>
+        </div>
+
+        <div class="player-shell">
+          <video id="mainVideoPlayer" class="video-player hidden" controls playsinline preload="metadata"></video>
+          <div id="playerEmpty" class="player-empty">暂无可播放的成片，生成完成后会自动显示在这里。</div>
+        </div>
+
+        <div id="activeVideoBar" class="active-video-bar hidden">
+          <div class="active-video-info">
+            <div id="activeVideoTitle" class="active-video-title"></div>
+            <div id="activeVideoSub" class="active-video-sub"></div>
+          </div>
+          <div class="active-video-actions">
+            <a id="activeVideoDownload" class="btn btn-soft btn-xs" href="#" download>下载 MP4</a>
+            <button id="activeVideoLocate" class="btn btn-ghost btn-xs" type="button">定位文件</button>
+          </div>
+        </div>
+
+        <div id="videoList" class="video-list"></div>
+      </section>
+
+      <!-- 最近调动任务 -->
+      <section class="panel panel-jobs">
+        <div class="panel-header compact">
+          <div>
+            <h2>最近调动任务</h2>
+            <p class="panel-desc">保留每次提交的参数、状态与脚本，随时复查或重跑。</p>
+          </div>
+          <div class="inline-tools">
+            <span id="autoRefreshHint" class="muted-note">每 15 秒自动更新</span>
+            <button id="refreshJobsBtn" class="btn btn-soft btn-xs" type="button">刷新</button>
+          </div>
+        </div>
+
+        <div id="jobList" class="job-list"></div>
+      </section>
+    </aside>
+  </main>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

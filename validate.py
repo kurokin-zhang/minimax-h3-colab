@@ -7,9 +7,12 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from unittest.mock import patch
+import urllib.error
+import urllib.request
 import zlib
 
 from resource_utils import require_resources
@@ -37,6 +40,7 @@ from h3_utils import (
 )
 import h3_job
 import h3_studio
+import local_workbench
 
 ROOT = Path(__file__).resolve().parent
 
@@ -500,6 +504,277 @@ class WorkbenchTests(unittest.TestCase):
             self.assertEqual(res_t2v['frames'], 39)
             self.assertIn("MODE = 't2v'", t2v_code)
             self.assertIn('FRAMES = 39', t2v_code)
+
+
+class LocalWorkbenchTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix='h3_wb_test_')
+        self.tmp_dir = Path(self._tmp.name)
+        self.runs_dir = self.tmp_dir / 'local_runs'
+        self.desktop_dir = self.tmp_dir / 'desktop'
+        self.runs_dir.mkdir(parents=True, exist_ok=True)
+        self.desktop_dir.mkdir(parents=True, exist_ok=True)
+
+        self.server = local_workbench.create_server(
+            '127.0.0.1',
+            0,
+            repo_root=ROOT,
+            runs_dir=self.runs_dir,
+            desktop_dir=self.desktop_dir,
+        )
+        self.port = self.server.server_port
+        self.base_url = f'http://127.0.0.1:{self.port}'
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=3)
+        self._tmp.cleanup()
+
+    def _request(self, path: str, *, method: str = 'GET', json_body: dict | None = None, headers: dict | None = None):
+        req_headers = dict(headers or {})
+        data = None
+        if json_body is not None:
+            data = json.dumps(json_body, ensure_ascii=False).encode('utf-8')
+            req_headers.setdefault('Content-Type', 'application/json')
+        req = urllib.request.Request(self.base_url + path, data=data, headers=req_headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                return resp.status, dict(resp.headers.items()), resp.read()
+        except urllib.error.HTTPError as err:
+            return err.code, dict(err.headers.items()), err.read()
+
+    def test_index_static_and_meta_strictly_gemini(self):
+        status, headers, body = self._request('/')
+        self.assertEqual(status, 200)
+        html = body.decode('utf-8')
+        self.assertIn('MiniMax H3 视频工作台', html)
+        self.assertIn('一键启动生成（Gemini 自动执行）', html)
+        self.assertIn('只生成 Colab 脚本（手动粘贴用）', html)
+        self.assertIn('本地成片视频库', html)
+        self.assertNotIn('codex', html.lower())
+
+        st_js, _, body_js = self._request('/static/app.js')
+        self.assertEqual(st_js, 200)
+        self.assertNotIn('codex', body_js.decode('utf-8').lower())
+
+        st_css, _, _ = self._request('/static/styles.css')
+        self.assertEqual(st_css, 200)
+
+        with patch('local_workbench.check_orca_status', return_value=dict(
+            orca_found=True, orca_path='orca', reachable=True, app_running=True,
+            runtime_state='ready', app_version='1.4.329', message='mock ready',
+        )):
+            st_meta, _, body_meta = self._request('/api/meta?refresh=1')
+        self.assertEqual(st_meta, 200)
+        meta = json.loads(body_meta.decode('utf-8'))
+        self.assertTrue(meta['ok'])
+        self.assertEqual(len(meta['presets']), len(PROMPT_PRESETS))
+        self.assertEqual(len(meta['frames']), len(FRAME_CHOICES))
+        self.assertEqual(meta['default_model_id'], 'gemini-4-neon:high')
+        model_ids = [m['id'] for m in meta['models']]
+        self.assertEqual(
+            model_ids,
+            ['gemini-4-neon:high', 'gemini-4-hydrogen:high', 'gemini-4-neon:medium'],
+        )
+        for m in meta['models']:
+            self.assertEqual(m['agent'], 'antigravity')
+            self.assertTrue(m['model'].startswith('gemini-'))
+            self.assertNotIn('codex', json.dumps(m).lower())
+
+    def test_preview_image_endpoint_returns_strict_640x384_png(self):
+        portrait = self.tmp_dir / 'tall.png'
+        _write_test_png(portrait, 160, 320, rgba=(25, 110, 215, 255), transparent_border=True)
+        b64 = 'data:image/png;base64,' + base64.b64encode(portrait.read_bytes()).decode('ascii')
+
+        st_w, _, body_w = self._request('/api/preview-image', method='POST', json_body=dict(
+            image_base64=b64, filename='tall.png', bg_color='white',
+        ))
+        self.assertEqual(st_w, 200)
+        res_w = json.loads(body_w.decode('utf-8'))
+        self.assertTrue(res_w['ok'])
+        self.assertEqual((res_w['width'], res_w['height']), (640, 384))
+        self.assertTrue(res_w['is_rgb'])
+
+        raw_w = base64.b64decode(res_w['preview_data_url'].split(',', 1)[1])
+        out_w = self.tmp_dir / 'prev_w.png'
+        out_w.write_bytes(raw_w)
+        info_w = read_png_info(out_w)
+        self.assertEqual((info_w['width'], info_w['height']), (640, 384))
+        self.assertTrue(info_w['is_rgb'])
+
+        st_b, _, body_b = self._request('/api/preview-image', method='POST', json_body=dict(
+            image_base64=b64, filename='tall.png', bg_color='black',
+        ))
+        self.assertEqual(st_b, 200)
+        res_b = json.loads(body_b.decode('utf-8'))
+        raw_b = base64.b64decode(res_b['preview_data_url'].split(',', 1)[1])
+        self.assertNotEqual(raw_w, raw_b)
+
+        st_ex, _, body_ex = self._request('/api/preview-image', method='POST', json_body=dict(
+            use_example=True, bg_color='white',
+        ))
+        self.assertEqual(st_ex, 200)
+        res_ex = json.loads(body_ex.decode('utf-8'))
+        self.assertEqual((res_ex['width'], res_ex['height']), (640, 384))
+
+    def test_videos_discovery_and_http_range_streaming(self):
+        desk_v1 = self.desktop_dir / 'H3-L4-20261231-133704.mp4'
+        desk_v2 = self.desktop_dir / 'h3-silent.mp4'
+        ignored = self.desktop_dir / 'unrelated_clip.mp4'
+        sample_payload = bytes(range(256)) * 4  # 1024 bytes deterministic
+        desk_v1.write_bytes(sample_payload)
+        desk_v2.write_bytes(b'FTYPMP4' + b'A' * 200)
+        ignored.write_bytes(b'IGNORED')
+
+        run_job_dir = self.runs_dir / '20270102-180000-i2v'
+        run_job_dir.mkdir(parents=True)
+        (run_job_dir / 'output.mp4').write_bytes(b'RUNVIDEO' + b'B' * 300)
+
+        st, _, body = self._request('/api/videos')
+        self.assertEqual(st, 200)
+        data = json.loads(body.decode('utf-8'))
+        names = [v['name'] for v in data['videos']]
+        self.assertIn('H3-L4-20261231-133704.mp4', names)
+        self.assertIn('h3-silent.mp4', names)
+        self.assertIn('output.mp4', names)
+        self.assertNotIn('unrelated_clip.mp4', names)
+
+        target = [v for v in data['videos'] if v['name'] == 'H3-L4-20261231-133704.mp4'][0]
+        # Full GET
+        st_full, hdr_full, raw_full = self._request(target['url'])
+        self.assertEqual(st_full, 200)
+        self.assertEqual(hdr_full.get('Accept-Ranges'), 'bytes')
+        self.assertEqual(raw_full, sample_payload)
+
+        # Partial Range GET
+        st_part, hdr_part, raw_part = self._request(target['url'], headers={'Range': 'bytes=100-199'})
+        self.assertEqual(st_part, 206)
+        self.assertEqual(hdr_part.get('Content-Range'), f'bytes 100-199/{len(sample_payload)}')
+        self.assertEqual(int(hdr_part.get('Content-Length', '0')), 100)
+        self.assertEqual(raw_part, sample_payload[100:200])
+
+        # Out-of-bounds Range -> 416
+        st_oob, _, _ = self._request(target['url'], headers={'Range': 'bytes=99999-100000'})
+        self.assertEqual(st_oob, 416)
+
+        # Traversal attempt -> 404
+        st_bad, _, _ = self._request('/api/video-file?id=desktop:../secret.mp4')
+        self.assertEqual(st_bad, 404)
+
+    def test_launch_script_only_dry_run_and_mocked_gemini(self):
+        # 1. script_only via mode="script_only"
+        st_so, _, body_so = self._request('/api/launch', method='POST', json_body=dict(
+            video_mode='i2v',
+            mode='script_only',
+            use_example=True,
+            preset='character_bounce',
+            frames=124,
+            gpu_preference='a100',
+            model_id='gemini-4-neon:high',
+        ))
+        self.assertEqual(st_so, 200)
+        res_so = json.loads(body_so.decode('utf-8'))
+        self.assertTrue(res_so['ok'])
+        self.assertEqual(res_so['launch_mode'], 'script_only')
+        ast.parse(res_so['script_text'], filename='colab_job_script_only.py')
+        script_path = Path(res_so['job']['script_path'])
+        self.assertTrue(script_path.is_file())
+        prep_img = Path(res_so['job']['prepared_image_path'])
+        self.assertTrue(prep_img.is_file())
+        self.assertEqual((read_png_info(prep_img)['width'], read_png_info(prep_img)['height']), (640, 384))
+
+        # 2. dry_run=True verifies exact antigravity + Gemini command without launching Orca
+        portrait = self.tmp_dir / 'launch_portrait.png'
+        _write_test_png(portrait, 180, 300, rgba=(200, 80, 60, 255), transparent_border=True)
+        b64 = 'data:image/png;base64,' + base64.b64encode(portrait.read_bytes()).decode('ascii')
+
+        st_dr, _, body_dr = self._request('/api/launch', method='POST', json_body=dict(
+            video_mode='i2v',
+            image_base64=b64,
+            image_filename='launch_portrait.png',
+            bg_color='black',
+            prompt='A playful mascot waving gently',
+            frames=73,
+            steps=20,
+            seed=123,
+            gpu_preference='l4',
+            model_id='gemini-4-hydrogen:high',
+            dry_run=True,
+        ))
+        self.assertEqual(st_dr, 200)
+        res_dr = json.loads(body_dr.decode('utf-8'))
+        self.assertTrue(res_dr['ok'])
+        self.assertTrue(res_dr['dry_run'])
+        ast.parse(res_dr['script_text'], filename='colab_job_dry_run.py')
+        cmd = res_dr['orca_command']
+        self.assertEqual(cmd[1:5], ['agent', 'launch', '--environment', 'local'])
+        self.assertEqual(cmd[cmd.index('--agent') + 1], 'antigravity')
+        self.assertEqual(cmd[cmd.index('--model') + 1], 'gemini-4-hydrogen')
+        self.assertEqual(cmd[cmd.index('--effort') + 1], 'high')
+        self.assertEqual(cmd[cmd.index('--worktree') + 1], local_workbench.ORCA_WORKTREE_SELECTOR)
+        self.assertIn('--json', cmd)
+        self.assertNotIn('codex', cmd[cmd.index('--agent') + 1].lower())
+        self.assertNotIn('codex', cmd[cmd.index('--model') + 1].lower())
+        prompt_arg = cmd[cmd.index('--prompt') + 1]
+        self.assertNotIn('codex', prompt_arg.lower())
+        self.assertIn('colab_job.py', prompt_arg)
+        self.assertIn('output.mp4', prompt_arg)
+        self.assertIn('断开连接并删除运行时', prompt_arg)
+        self.assertIn('0 个有效会话', prompt_arg)
+
+        # 3. Reject non-Gemini model strictly
+        st_rej, _, body_rej = self._request('/api/launch', method='POST', json_body=dict(
+            video_mode='t2v',
+            preset='sunrise_lake',
+            frames=39,
+            model_id='codex:high',
+            dry_run=True,
+        ))
+        self.assertEqual(st_rej, 400)
+        self.assertFalse(json.loads(body_rej.decode('utf-8'))['ok'])
+
+        # 4. Mocked live launch (never spawns real Orca session)
+        fake_receipt = json.dumps({'ok': True, 'result': {'sessionId': 'mock-gemini-session-01'}})
+        fake_proc = subprocess.CompletedProcess(['orca'], 0, stdout=fake_receipt, stderr='')
+        with patch('local_workbench.find_orca_cli', return_value=r'C:\fake\orca.exe'), \
+             patch('local_workbench.subprocess.run', return_value=fake_proc) as mock_run:
+            st_live, _, body_live = self._request('/api/launch', method='POST', json_body=dict(
+                video_mode='t2v',
+                preset='sunrise_lake',
+                frames=39,
+                gpu_preference='l4',
+                model_id='gemini-4-neon:medium',
+            ))
+            self.assertEqual(st_live, 200)
+            res_live = json.loads(body_live.decode('utf-8'))
+            self.assertTrue(res_live['ok'])
+            self.assertTrue(res_live['launched'])
+            self.assertEqual(res_live['job']['status'], 'launched')
+            self.assertEqual(res_live['orca_receipt']['result']['sessionId'], 'mock-gemini-session-01')
+            called_cmd = mock_run.call_args[0][0]
+            self.assertEqual(called_cmd[called_cmd.index('--agent') + 1], 'antigravity')
+            self.assertEqual(called_cmd[called_cmd.index('--model') + 1], 'gemini-4-neon')
+            self.assertEqual(called_cmd[called_cmd.index('--effort') + 1], 'medium')
+
+        # 5. Jobs list & job-script fetch + open-folder dry_run
+        st_jobs, _, body_jobs = self._request('/api/jobs')
+        self.assertEqual(st_jobs, 200)
+        jobs = json.loads(body_jobs.decode('utf-8'))['jobs']
+        self.assertEqual(len(jobs), 3)
+        job_id = jobs[0]['job_id']
+
+        st_js, _, body_js = self._request(f'/api/job-script?id={job_id}')
+        self.assertEqual(st_js, 200)
+        ast.parse(json.loads(body_js.decode('utf-8'))['script_text'])
+
+        st_of, _, body_of = self._request('/api/open-folder', method='POST', json_body=dict(
+            target='job', id=job_id, dry_run=True,
+        ))
+        self.assertEqual(st_of, 200)
+        self.assertTrue(json.loads(body_of.decode('utf-8'))['ok'])
 
 
 if __name__ == '__main__':

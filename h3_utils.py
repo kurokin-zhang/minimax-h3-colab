@@ -365,7 +365,13 @@ def prepare_init_image(
         '-frames:v', '1',
         str(dst),
     ]
-    run = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    run = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0) if os.name == 'nt' else 0,
+    )
     if run.returncode != 0 or not dst.is_file():
         detail = (run.stderr or run.stdout or '').strip()
         raise RuntimeError(f'ffmpeg 图片预处理失败（exit={run.returncode}）：{detail}')

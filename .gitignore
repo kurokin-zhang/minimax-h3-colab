@@ -18,3 +18,5 @@ cache/
 *.wav
 *.mp3
 .ipynb_checkpoints/
+local_runs/
+local_workbench*.log

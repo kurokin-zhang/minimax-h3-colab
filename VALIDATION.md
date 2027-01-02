@@ -26,20 +26,28 @@
 
 ## 本地自动化验证（2027-01-02，未消耗 Colab 计算单元）
 
-本次新增 `h3_utils.py`、`h3_studio.py`、`h3_studio.ipynb`、`h3_job.py`，并向后兼容地扩展了 `h3_runtime.py`（流式进度解析 `parse_progress_line`、`stream_command`、`generate_silent_stream`、`generate_silent(..., progress_callback=...)` 及 `sd-cli` 历史架构复用 `find_cached_cli` / `find_or_build_h3`）与 `validate.py`。全部在本地 Windows 环境完成离线自动化测试，未连接 Colab GPU 或操作浏览器：
+本次新增本机桌面可视化调动工作台（`local_workbench.py`、`workbench_ui/index.html`、`workbench_ui/styles.css`、`workbench_ui/app.js`、`启动H3工作台.bat`、`create_desktop_shortcut.ps1`），并保留既有的 `h3_utils.py`、`h3_studio.py`、`h3_studio.ipynb`、`h3_job.py` 与 `h3_runtime.py` 能力。全部在本地 Windows 环境完成离线自动化测试与界面渲染检查，未连接 Colab GPU，也未在测试中真实触发 `orca agent launch` 会话：
 
 - **语法与 Notebook 完整性**：全部 `*.py` 文件及 `minimax_h3_colab.ipynb`、`h3_resume.ipynb`、`h3_studio.ipynb` 共 3 本 Notebook（13 个代码单元）通过 `ast.parse` 语法检查、空输出（`outputs == []`, `execution_count is None`）校验及旧 `Q2_K`/旧 revision 拦截检查；`model_manifest.json` 精确合计 `34,846,537,424` bytes（32.45 GiB）与 `cache_subdir: "leejet"` 路径映射保持不变。
-- **双后端图片预处理校验（`prepare_init_image`）**：
-  - Python 3.13（本地无 Pillow，自动回退 `ffmpeg` 后端）：`py validate.py` **16/16 通过**；
-  - Python 3.12（本地有 Pillow，走主后端）：`py -3.12 validate.py` **16/16 通过**；
+- **双环境全量单测（Python 3.13 + Python 3.12）**：
+  - Python 3.13（本地无 Pillow，自动回退 `ffmpeg` 后端）：`py -3 validate.py` **20/20 通过**；
+  - Python 3.12（本地有 Pillow，走主后端）：`py -3.12 validate.py` **20/20 通过**；
   - 覆盖仓库 `assets/ref_640x384.png`、动态生成的竖图透明底 RGBA PNG（`160×320`，分别测白底与黑底填充）与超宽非 5:3 PNG（`480×120`），核实输出均为严格 `640×384` RGB PNG（`color_type=2`）。
-- **提示词预设与进度解析校验**：验证 8 组 `PROMPT_PRESETS`（含无声约束）、17k+5 帧网格校验、`parse_progress_line`（权重加载 `272/438`、文本/视觉编码、采样 `9/20 · 5.92s/it · ETA 06:25`、VAE 解码 `8/8 · 1.39it/s` 与完成耗时）、`stream_command` 对 `\r` 回车进度条的实时切分，以及 `generate_silent_stream` / `progress_callback` 与 `find_cached_cli` 架构匹配。
-- **Gradio 工作台构建校验（本地 Mock）**：使用完整模拟 Gradio 组件验证 `h3_studio.build_studio(...)` 无报错构建、顶部 GPU/权重/防扣费提醒横幅渲染、参考图即时预处理回调、预设切换回调及流式生成事件处理。
-- **`h3_job.py` 标准化脚本生成校验**：验证 `--list-presets` CLI、`i2v`（自动预处理竖图并 base64 内嵌，解码复核为严格 `640×384` RGB PNG）与 `t2v` 生成的 Colab 执行脚本均通过 `ast.parse` 语法检查，并包含缓存校验、推理、`SUCCESS.json`、`files.download` 与 `drive.flush_and_unmount(timeout_ms=240000)`。
-- 原有 8 项安全守卫单测（RAM/GPU 早停、无 `--audio-vae`、`-i` I2V、帧网格、配额、远程元数据早停、`cache_subdir: "leejet"` 缓存解析）全部继续通过。
+- **本机可视化工作台 HTTP 接口与安全守卫校验（`LocalWorkbenchTests`，临时随机端口实测）**：
+  - `GET /`、`/static/styles.css`、`/static/app.js` 返回 HTTP 200 与完整中文界面；
+  - `GET /api/meta` 返回全部 8 组 `PROMPT_PRESETS`、6 档 `FRAME_CHOICES`、2 档显卡偏好与 3 组严格限定在 `antigravity` 下的 Gemini 模型（`gemini-4-neon:high`、`gemini-4-hydrogen:high`、`gemini-4-neon:medium`），拒绝任何非 Gemini 模型请求（返回 HTTP 400）；
+  - `POST /api/preview-image` 对动态竖图（白底/黑底）与内置示例图均返回严格 `640×384` RGB PNG；
+  - `GET /api/videos` 与 `GET /api/video-file` 准确发现 `local_runs/` 与桌面 `H3-*.mp4` / `h3-silent.mp4`（排除无关 MP4 与路径穿越），验证全量 200 响应、`Range: bytes=100-199` 返回 HTTP `206 Partial Content` + 精确 `Content-Range` 与越界 `416`；
+  - `POST /api/launch` 在 `script_only`、`dry_run=True` 与 Mock `orca` 模式下生成可通过 `ast.parse` 的 `colab_job.py` 与 `job.json`，核实构造的 `orca agent launch` 参数严格使用 `--environment local --agent antigravity --model gemini-* --effort <level> --worktree ... --json`，指令包含 `output.mp4` 回收、`job.json` 更新及防扣费「断开连接并删除运行时 / 0 个有效会话」要求。
+- **本机实机启动、重复启动保护与浏览器视觉 QA**：
+  - 执行 `local_workbench.py --launcher --no-browser` 两次均退出码 `0`（首次拉起并监听 `http://127.0.0.1:8765`，第二次检测 `/api/health` 后直接复用无端口冲突）；
+  - 已在桌面生成快捷方式 `C:\Users\Kurokin\Desktop\MiniMax H3 工作台.lnk`（指向 `启动H3工作台.bat`，工作目录设为仓库根目录）；
+  - 使用 Orca 内置浏览器打开 `http://127.0.0.1:8765` 实测渲染：Orca 状态绿灯在线、点击「使用内置示例图」即时返回严格 `640×384` 居中白底预览、右侧播放器成功加载并展示桌面已有 `h3-silent.mp4` 与 `H3-L4-20261231-133704.mp4`、控制台 0 报错、横向无溢出。
+- 原有 8 项安全守卫单测与 8 项 Colab Studio / `h3_job.py` 单测全部继续通过。
 
 ## 尚未验证范围
 
+- **一键调起 Gemini 实机全链路出片**：本次严禁连接 Colab GPU 与在测试中触发真实 `orca agent launch`，因此点击「一键启动生成（Gemini 自动执行）」后由 Gemini 端到端操作 Chrome Colab 完成生片、回收 `output.mp4` 与更新 `job.json` 的真实跑通待下次实际出片时验证。
 - **Colab 实机 Gradio 工作台启动（`h3_studio.ipynb`）**：本次严禁连接 Colab GPU，因此 `h3_studio.ipynb` 在 Colab 真实 GPU 会话中安装/启动 Gradio 内嵌与 `share=True` 界面的端到端实机表现尚未实测，**待下次实际生片时顺带完成云端实机验证**。
 - **Colab T4（16 GiB VRAM，sm75）**：尚未运行端到端真实生成（当前推荐在 Colab 中选择 L4 或 A100 + 高 RAM）。
 - **音频生成（`--audio-vae`）**：不在当前无声路径验证范围内。
